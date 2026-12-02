@@ -3,6 +3,6 @@
 		<exec executable="mvn">
 			<arg value="package"/>
 		</exec>
-		<copy file="target/plugin_intranda_step_leiden_file_delivery.jar" todir="/opt/digiverso/goobi/plugins/step/"/>
+		<copy file="module-base/target/plugin-step-file-delivery-base.jar" todir="/opt/digiverso/goobi/plugins/step/"/>
 	</target>
 </project>

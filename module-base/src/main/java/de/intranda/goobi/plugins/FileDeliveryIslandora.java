@@ -1,14 +1,14 @@
 package de.intranda.goobi.plugins;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.FilenameFilter;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.URL;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
@@ -27,6 +27,7 @@ import org.goobi.production.plugin.interfaces.IPlugin;
 import org.goobi.production.plugin.interfaces.IStepPlugin;
 
 import de.intranda.goobi.plugins.utils.ArchiveUtils;
+import de.intranda.goobi.plugins.utils.PdfCreation;
 import de.sub.goobi.config.ConfigPlugins;
 import de.sub.goobi.config.ConfigurationHelper;
 import de.sub.goobi.helper.Helper;
@@ -34,9 +35,8 @@ import de.sub.goobi.helper.NIOFileUtils;
 import de.sub.goobi.helper.StorageProvider;
 import de.sub.goobi.helper.VariableReplacer;
 import de.sub.goobi.helper.exceptions.DAOException;
-import de.sub.goobi.helper.exceptions.SwapException;
 import de.sub.goobi.persistence.managers.ProcessManager;
-import io.goobi.workflow.api.connection.HttpUtils;
+import de.unigoettingen.sub.commons.contentlib.exceptions.ContentLibException;
 import lombok.extern.log4j.Log4j2;
 import net.xeoh.plugins.base.annotations.PluginImplementation;
 
@@ -96,63 +96,67 @@ public class FileDeliveryIslandora implements IStepPlugin, IPlugin {
             return false;
         }
 
-        File deliveryFile = null;
-        String imagesFolderName = "";
+        boolean createPdf = "PDF".equalsIgnoreCase(format);
+        String imageFolderConfig = ConfigPlugins.getPluginConfig(this).getString("imageFolder", "{imagepath}/customer_tif");
+        Path pdfFile = null;
 
-        if ("PDF".equalsIgnoreCase(format)) {
-
-            try {
-                imagesFolderName = process.getImagesDirectory() + "customer_tif";
-                File pdffolder = new File(imagesFolderName);
-                if (!pdffolder.exists() && !pdffolder.mkdir()) {
-                    createMessages(Helper.getTranslation(process.getTitel() + ": delivery failed, pdf folder is missing."), null, null);
-                    return false;
-                }
-                File[] listOfFiles = pdffolder.listFiles(pdffilter);
-
-                if (listOfFiles == null || listOfFiles.length == 0) {
-                    deliveryFile = new File(pdffolder, process.getTitel() + ".pdf");
-
-                    // - PDF erzeugen
-
-                    String contentServerUrl = "http://localhost:8080/goobi/api/process/pdf/" + process.getId()
-                    + "/full.pdf?resolution=150&convertToGrayscale&imageSource=file://" + imagesFolderName + "&targetFileName="
-                    + process.getTitel() + ".pdf";
-
-                    URL goobiContentServerUrl = new URL(contentServerUrl);
-                    OutputStream fos = new FileOutputStream(deliveryFile);
-
-                    HttpUtils.getStreamFromUrl(fos, goobiContentServerUrl.toString());
-
-                    fos.close();
-
-                }
-
-            } catch (SwapException | IOException e1) {
-                log.error(process.getTitel() + ": " + e1);
+        if (createPdf) {
+            // - Ordner mit den Bildern fuer das PDF ermitteln
+            Path imageFolder = resolveFolder("imageFolder", "{imagepath}/customer_tif");
+            if (imageFolder == null) {
+                return false;
             }
 
-        } else {
-            try {
-                imagesFolderName = process.getImagesDirectory() + "customer_tif";
-            } catch (SwapException e) {
-                createMessages(process.getTitel() + ": " + Helper.getTranslation("PluginErrorInvalidMetadata"), e, null);
+            // - Ordner fuer das PDF ermitteln, per default der Bildordner
+            String pdfFolderConfig = ConfigPlugins.getPluginConfig(this).getString("pdfFolder", imageFolderConfig);
+            String pdfFolderName = new VariableReplacer(null, null, process, step).replace(pdfFolderConfig);
+            if (pdfFolderName == null || pdfFolderName.isBlank()) {
+                createMessages(process.getTitel() + ": delivery failed, pdfFolder '" + pdfFolderConfig + "' resolved to an empty path.", null, null);
                 return false;
-            } catch (IOException e) {
-                createMessages(process.getTitel() + ": " + Helper.getTranslation("PluginErrorIOError"), e, null);
-                return false;
+            }
+            pdfFile = Path.of(pdfFolderName).resolve(process.getTitel() + ".pdf");
+
+            // - PDF aus allen Bildern und PDFs des Bildordners erzeugen, ohne METS-Datei. Ein bereits vorhandenes PDF wird wiederverwendet
+            if (StorageProvider.getInstance().isFileExists(pdfFile)) {
+                log.info(process.getTitel() + ": using existing pdf " + pdfFile);
+            } else {
+                List<Path> images = StorageProvider.getInstance().listFiles(imageFolder.toString(), NIOFileUtils.imageOrPdfNameFilter);
+                try {
+                    StorageProvider.getInstance().createDirectories(pdfFile.getParent());
+                    try (OutputStream fos = Files.newOutputStream(pdfFile)) {
+                        PdfCreation.writePdfFromImages(images, PdfCreation.REDUCED_GRAYSCALE, fos);
+                    }
+                } catch (IOException | URISyntaxException | ContentLibException e) {
+                    // kein unvollstaendiges PDF liegen lassen, es wuerde sonst beim naechsten Mal wiederverwendet
+                    FileUtils.deleteQuietly(pdfFile.toFile());
+                    createMessages(process.getTitel() + ": delivery failed, error creating pdf: " + e.getMessage(), e, null);
+                    return false;
+                }
+            }
+        }
+
+        // - zu zippenden Ordner ermitteln. Ohne Konfiguration ist das der Bildordner
+        Path zipFolder = resolveFolder("zipFolder", imageFolderConfig);
+        if (zipFolder == null) {
+            return false;
+        }
+        List<Path> filenames = new ArrayList<>(StorageProvider.getInstance().listFiles(zipFolder.toString(), NIOFileUtils.DATA_FILTER));
+        File filesFolder = zipFolder.toFile();
+
+        // - das PDF zusaetzlich ausliefern. Liegt es im zu zippenden Ordner, ist es bereits enthalten
+        if (pdfFile != null) {
+            Path pdfFileName = pdfFile.getFileName();
+            boolean pdfContained = filenames.stream().anyMatch(file -> file.getFileName().equals(pdfFileName));
+            if (!pdfContained) {
+                filenames.add(pdfFile);
+            } else if (!zipFolder.toAbsolutePath().normalize().equals(pdfFile.getParent().toAbsolutePath().normalize())) {
+                log.warn(process.getTitel() + ": zip folder contains a file named " + pdfFileName + ", the pdf in " + pdfFile.getParent()
+                        + " is not delivered");
             }
         }
 
         File compressedFile =
                 new File(ConfigurationHelper.getInstance().getTemporaryFolder() + System.currentTimeMillis() + "_" + process.getTitel() + ".zip");
-
-        List<Path> filenames = StorageProvider.getInstance().listFiles(imagesFolderName, NIOFileUtils.DATA_FILTER);
-        File imageFolder = new File(imagesFolderName);
-        //        File[] filenames = imageFolder.listFiles(Helper.dataFilter);
-        //        if ((filenames == null) || (filenames.length == 0)) {
-        //            return false;
-        //        }
         File destFile =
                 new File(ConfigPlugins.getPluginConfig(this).getString("destinationFolder", "/opt/digiverso/pdfexport/"), compressedFile.getName());
 
@@ -176,7 +180,7 @@ public class FileDeliveryIslandora implements IStepPlugin, IPlugin {
             return false;
         }
 
-        if (ArchiveUtils.validateZip(compressedFile, true, imageFolder, filenames.size())) {
+        if (ArchiveUtils.validateZip(compressedFile, true, filesFolder, filenames.size())) {
             log.info("Zip archive for " + process.getTitel() + " is valid");
         } else {
             createMessages("Failed to zip files to archive for " + process.getTitel() + ". Aborting.", null, compressedFile);
@@ -300,25 +304,34 @@ public class FileDeliveryIslandora implements IStepPlugin, IPlugin {
 
     }
 
-    private static FilenameFilter tiffilter = new FilenameFilter() {
-
-        @Override
-        public boolean accept(File dir, String name) {
-            return name.endsWith(".tif") || name.endsWith(".TIF");
-        }
-    };
-
-    private static FilenameFilter pdffilter = new FilenameFilter() {
-
-        @Override
-        public boolean accept(File dir, String name) {
-            return name.endsWith(".pdf") || name.endsWith(".PDF");
-        }
-    };
-
     @Override
     public String getPagePath() {
         return null;
+    }
+
+
+    /**
+     * Resolve the folder configured in the given parameter. Goobi variables like {tifpath}, {origpath} or {folder.xyz} are replaced. The folder
+     * must exist and contain images or pdf files, otherwise an error message is created.
+     *
+     * @param parameter name of the configuration parameter
+     * @param defaultValue value to use if the parameter is not configured
+     * @return the resolved folder, or null if it does not exist or contains neither images nor pdf files
+     */
+    private Path resolveFolder(String parameter, String defaultValue) {
+        String configured = ConfigPlugins.getPluginConfig(this).getString(parameter, defaultValue);
+        String folderName = new VariableReplacer(null, null, process, step).replace(configured);
+        if (folderName == null || folderName.isBlank() || !StorageProvider.getInstance().isFileExists(Path.of(folderName))) {
+            createMessages(process.getTitel() + ": delivery failed, " + parameter + " '" + configured + "' resolved to '" + folderName
+                    + "' does not exist.", null, null);
+            return null;
+        }
+        if (StorageProvider.getInstance().listFiles(folderName, NIOFileUtils.imageOrPdfNameFilter).isEmpty()) {
+            createMessages(process.getTitel() + ": delivery failed, " + parameter + " '" + folderName + "' contains no images or pdf files.", null,
+                    null);
+            return null;
+        }
+        return Path.of(folderName);
     }
 
 }

@@ -21,6 +21,55 @@ Detail                      | Description
 **Documentation (German)**  | This plugin is not yet documented.
 **Documentation (English)** | This plugin is not yet documented.
 
+## Configuration
+
+The plugins are configured in the files `plugin_FileDeliveryWithMetsPlugin.xml`, `plugin_FileDeliveryWithoutMetsPlugin.xml` and
+`plugin_FileDeliveryIslandora.xml` in the Goobi config folder. Examples can be found in the folder `install`.
+
+If the process property `format` is `PDF`, the plugins create a pdf file. It is created directly by the content server library within
+Goobi workflow, no request to the REST api or to a content server is sent.
+
+Plugin                        | Source of the pdf
+----------------------------- | ------------------------------------------------------------------------------------------
+`FileDeliveryWithMetsPlugin`  | The METS file of the process, with the images of the folder configured in `imageFolder`
+`FileDeliveryWithoutMetsPlugin` | All images of the folder configured in `imageFolder`, with 150 dpi in grayscale
+`FileDeliveryIslandora`       | All images of the folder configured in `imageFolder`, with 150 dpi in grayscale
+
+`FileDeliveryWithMetsPlugin` delivers the pdf. For other formats it delivers a zip archive containing all files of the folder configured
+in `zipFolder`.
+
+`FileDeliveryWithoutMetsPlugin` always delivers a zip archive containing all files of the folder configured in `zipFolder`. If the format
+is `PDF`, the pdf is added to the archive. It is stored as `<process title>.pdf` in the folder configured in `pdfFolder`. If this file
+already exists, it is reused instead of creating a new pdf.
+
+`FileDeliveryIslandora` works like `FileDeliveryWithoutMetsPlugin`, with the folder `customer_tif` as default.
+
+### Folder parameters
+
+All folder parameters may contain Goobi variables, which are replaced, e.g.:
+
+Value             | Folder
+----------------- | -----------------------------------------------------------------------
+`{tifpath}`       | The media folder of the process
+`{origpath}`      | The master folder of the process
+`{folder.xyz}`    | The folder configured as `process.folder.images.xyz` in `goobi_config.properties`
+`{imagepath}/abc` | The folder `abc` within the images folder of the process
+
+Parameter     | Plugins                   | Used for                                     | Default
+------------- | ------------------------- | -------------------------------------------- | ---------------------------------------------
+`imageFolder` | all                       | The images of the pdf (format `PDF` only)    | WithMets: `{tifpath}`, WithoutMets: `{imagepath}/pimped_pdf`, Islandora: `{imagepath}/customer_tif`
+`pdfFolder`   | WithoutMets, Islandora    | Storing and reusing the pdf (format `PDF` only) | the value of `imageFolder`
+`zipFolder`   | all                       | The files delivered in the zip archive       | WithMets: `{tifpath}`. WithoutMets: the value of `imageFolder` for format `PDF`, `{tifpath}` otherwise. Islandora: the value of `imageFolder`
+
+`imageFolder` and `zipFolder` must exist and contain images or pdf files, otherwise the delivery fails with an error message. `pdfFolder`
+is created if it does not exist.
+
+```xml
+<imageFolder>{imagepath}/pimped_pdf</imageFolder>
+<pdfFolder>{imagepath}/delivery_pdf</pdfFolder>
+<zipFolder>{tifpath}</zipFolder>
+```
+
 ## Goobi details
 
 Goobi workflow is an open source web application to manage small and large digitisation projects mostly in cultural heritage institutions all around the world. More information about Goobi can be found here:

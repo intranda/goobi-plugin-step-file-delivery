@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <config_plugin>
-	<contentServerUrl>http://localhost:8080/goobi/cs/cs?action=pdf\&amp;resolution=150\&amp;convertToGrayscale\&amp;images=</contentServerUrl>
+	<!-- Folders. Goobi variables like {imagepath} (images folder), {tifpath} (media folder), {origpath} (master folder) or {folder.xyz}
+		(folder configured in goobi_config.properties) are replaced. -->
+	<!-- folder containing the images of the pdf, if the process property 'format' is 'PDF'. Default: {imagepath}/pimped_pdf -->
+	<imageFolder>{imagepath}/pimped_pdf</imageFolder>
+	<!-- folder the pdf <process title>.pdf is stored in. If the pdf already exists there, it is reused. Default: the imageFolder -->
+	<!-- <pdfFolder>{imagepath}/pimped_pdf</pdfFolder> -->
+	<!-- folder whose files are delivered as zip archive. If set, it is used for all formats.
+		Default: the imageFolder for format 'PDF', {tifpath} for other formats -->
+	<!-- <zipFolder>{tifpath}</zipFolder> -->
 	<destinationFolder>/opt/digiverso/other/leiden01/delivery/</destinationFolder>
 	<downloadServer>https://leiden01-delivery.intranda.com/</downloadServer>
 

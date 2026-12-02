@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <config_plugin>
-	<contentServerUrl>http://localhost:8080/goobi/gcs/cs?action=pdf&amp;metsFile=file://</contentServerUrl>
+	<!-- folder containing the images of the pdf, which is created from the METS file of the process. Goobi variables like {tifpath} (media folder),
+		{origpath} (master folder) or {folder.xyz} (folder configured in goobi_config.properties) are replaced. Default: {tifpath} -->
+	<imageFolder>{tifpath}</imageFolder>
+	<!-- folder whose files are delivered as zip archive, if the process property 'format' is not 'PDF'. Goobi variables are replaced.
+		Default: {tifpath} -->
+	<zipFolder>{tifpath}</zipFolder>
 	<destinationFolder>/opt/digiverso/other/leiden01/delivery/</destinationFolder>
 	<downloadServer>https://leiden01-delivery.intranda.com/</downloadServer>
 

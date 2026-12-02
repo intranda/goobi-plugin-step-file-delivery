@@ -2,10 +2,10 @@ package de.intranda.goobi.plugins;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FilenameFilter;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.URL;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -25,6 +25,7 @@ import org.goobi.production.enums.StepReturnValue;
 import org.goobi.production.plugin.interfaces.IPlugin;
 import org.goobi.production.plugin.interfaces.IStepPlugin;
 
+import de.intranda.goobi.plugins.utils.PdfCreation;
 import de.schlichtherle.io.DefaultArchiveDetector;
 import de.sub.goobi.config.ConfigPlugins;
 import de.sub.goobi.config.ConfigurationHelper;
@@ -36,7 +37,7 @@ import de.sub.goobi.helper.exceptions.DAOException;
 import de.sub.goobi.helper.exceptions.SwapException;
 import de.sub.goobi.metadaten.MetadatenVerifizierung;
 import de.sub.goobi.persistence.managers.ProcessManager;
-import io.goobi.workflow.api.connection.HttpUtils;
+import de.unigoettingen.sub.commons.contentlib.exceptions.ContentLibException;
 import lombok.extern.log4j.Log4j2;
 import net.xeoh.plugins.base.annotations.PluginImplementation;
 import ugh.exceptions.DocStructHasNoTypeException;
@@ -102,43 +103,17 @@ public class FileDeliveryWithMetsPlugin implements IStepPlugin, IPlugin {
 
             // - umbenennen in unique Namen
             deliveryFile = new File(tempfolder, System.currentTimeMillis() + "_" + process.getTitel() + ".pdf");
-            String metsfile = tempfolder + process.getTitel() + "_mets.xml";
-            // - PDF erzeugen
 
-            try {
-                URL goobiContentServerUrl = null;
-                String contentServerUrl = ConfigPlugins.getPluginConfig(this).getString("contentServerUrl");
+            // - Ordner mit den Bildern fuer das PDF ermitteln
+            Path imageFolder = resolveFolder("imageFolder", "{tifpath}");
+            if (imageFolder == null) {
+                return false;
+            }
 
-                if (contentServerUrl == null || contentServerUrl.length() == 0) {
-                    contentServerUrl = "http://localhost:8080/goobi" + "/cs/cs?action=pdf&images=";
-                }
-                String url = "";
-                //                FilenameFilter filter = tiffilter;
-                File imagesDir = new File(process.getImagesTifDirectory(true));
-                File[] meta = imagesDir.listFiles(tiffilter);
-                ArrayList<String> filenames = new ArrayList<>();
-                for (File data : meta) {
-                    String file = "";
-                    file += data.toURI().toURL();
-                    filenames.add(file);
-                }
-                Collections.sort(filenames);
-                for (String f : filenames) {
-                    url = url + f + "$";
-                }
-                String imageString = url.substring(0, url.length() - 1);
-                String targetFileName = "&targetFileName=" + process.getTitel() + ".pdf";
-                goobiContentServerUrl = new URL(contentServerUrl + imageString + targetFileName);
-
-                OutputStream fos = new FileOutputStream(deliveryFile);
-
-                HttpUtils.getStreamFromUrl(fos, goobiContentServerUrl.toString());
-
-                fos.close();
-
-                FileUtils.deleteQuietly(new File(metsfile));
-
-            } catch (DocStructHasNoTypeException | SwapException | IOException e) {
+            // - PDF aus der METS-Datei des Vorgangs erzeugen, mit den Bildern des konfigurierten Ordners
+            try (OutputStream fos = new FileOutputStream(deliveryFile)) {
+                PdfCreation.writePdfFromMets(Path.of(process.getMetadataFilePath()), imageFolder, Collections.emptyMap(), fos);
+            } catch (DocStructHasNoTypeException | SwapException | IOException | URISyntaxException | ContentLibException e) {
                 createMessages(Helper.getTranslation("PluginErrorInvalidMetadata"), e);
                 return false;
             }
@@ -146,18 +121,15 @@ public class FileDeliveryWithMetsPlugin implements IStepPlugin, IPlugin {
             de.schlichtherle.io.File.setDefaultArchiveDetector(new DefaultArchiveDetector("tar.bz2|tar.gz|zip"));
             de.schlichtherle.io.File zipFile = new de.schlichtherle.io.File(
                     ConfigurationHelper.getInstance().getTemporaryFolder() + System.currentTimeMillis() + "_" + process.getTitel() + ".zip");
+            // - zu zippenden Ordner ermitteln
+            Path zipFolder = resolveFolder("zipFolder", "{tifpath}");
+            if (zipFolder == null) {
+                return false;
+            }
             try {
-
-                String imagesFolderName = process.getImagesTifDirectory(false);
+                String imagesFolderName = zipFolder.toString();
                 de.schlichtherle.io.File imageFolder = new de.schlichtherle.io.File(imagesFolderName);
-                if (!imageFolder.exists() || !imageFolder.isDirectory()) {
-                    return false;
-                }
                 List<String> filenames = StorageProvider.getInstance().list(imagesFolderName, NIOFileUtils.DATA_FILTER);
-                //                String[] filenames = imageFolder.list(Helper.dataFilter);
-                //                if ((filenames == null) || (filenames.length == 0)) {
-                //                    return false;
-                //                }
 
                 List<de.schlichtherle.io.File> images = new ArrayList<>();
                 for (String imagefileName : filenames) {
@@ -173,8 +145,8 @@ public class FileDeliveryWithMetsPlugin implements IStepPlugin, IPlugin {
 
                 deliveryFile = new File(zipFile.getAbsolutePath());
 
-            } catch (SwapException | IOException e) {
-                createMessages(Helper.getTranslation("PluginErrorInvalidMetadata"), e);
+            } catch (IOException e) {
+                createMessages(Helper.getTranslation("PluginErrorIOError"), e);
                 return false;
             }
 
@@ -280,17 +252,33 @@ public class FileDeliveryWithMetsPlugin implements IStepPlugin, IPlugin {
     }
 
 
-    private static FilenameFilter tiffilter = new FilenameFilter() {
-
-        @Override
-        public boolean accept(File dir, String name) {
-            return name.endsWith(".tif") || name.endsWith(".TIF");
-        }
-    };
-
     @Override
     public String getPagePath() {
         return null;
+    }
+
+
+    /**
+     * Resolve the folder configured in the given parameter. Goobi variables like {tifpath}, {origpath} or {folder.xyz} are replaced. The folder
+     * must exist and contain images or pdf files, otherwise an error message is created.
+     *
+     * @param parameter name of the configuration parameter
+     * @param defaultValue value to use if the parameter is not configured
+     * @return the resolved folder, or null if it does not exist or contains neither images nor pdf files
+     */
+    private Path resolveFolder(String parameter, String defaultValue) {
+        String configured = ConfigPlugins.getPluginConfig(this).getString(parameter, defaultValue);
+        String folderName = new VariableReplacer(null, null, process, step).replace(configured);
+        if (folderName == null || folderName.isBlank() || !StorageProvider.getInstance().isFileExists(Path.of(folderName))) {
+            createMessages(process.getTitel() + ": delivery failed, " + parameter + " '" + configured + "' resolved to '" + folderName
+                    + "' does not exist.", null);
+            return null;
+        }
+        if (StorageProvider.getInstance().listFiles(folderName, NIOFileUtils.imageOrPdfNameFilter).isEmpty()) {
+            createMessages(process.getTitel() + ": delivery failed, " + parameter + " '" + folderName + "' contains no images or pdf files.", null);
+            return null;
+        }
+        return Path.of(folderName);
     }
 
 }
