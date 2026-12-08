@@ -27,7 +27,6 @@ import org.goobi.production.plugin.interfaces.IPlugin;
 import org.goobi.production.plugin.interfaces.IStepPlugin;
 
 import de.intranda.goobi.plugins.utils.ArchiveUtils;
-import de.intranda.goobi.plugins.utils.PdfCreation;
 import de.sub.goobi.config.ConfigPlugins;
 import de.sub.goobi.config.ConfigurationHelper;
 import de.sub.goobi.helper.Helper;
@@ -35,6 +34,9 @@ import de.sub.goobi.helper.NIOFileUtils;
 import de.sub.goobi.helper.StorageProvider;
 import de.sub.goobi.helper.VariableReplacer;
 import de.sub.goobi.helper.exceptions.DAOException;
+import de.sub.goobi.media.pdf.PDFGenerator;
+import de.sub.goobi.media.pdf.PdfOptions;
+import de.sub.goobi.media.pdf.PdfSources;
 import de.sub.goobi.persistence.managers.ProcessManager;
 import de.unigoettingen.sub.commons.contentlib.exceptions.ContentLibException;
 import lombok.extern.log4j.Log4j2;
@@ -43,6 +45,9 @@ import net.xeoh.plugins.base.annotations.PluginImplementation;
 @Log4j2
 @PluginImplementation
 public class FileDeliveryWithoutMetsPlugin implements IStepPlugin, IPlugin {
+
+    /** Options of the delivered pdfs: reduced resolution and grayscale */
+    private static final PdfOptions PDF_OPTIONS = PdfOptions.DEFAULT.withResolution(150).withConvertToGrayscale(true);
 
     private String pluginname = "FileDeliveryWithoutMets";
     private Step step;
@@ -122,7 +127,7 @@ public class FileDeliveryWithoutMetsPlugin implements IStepPlugin, IPlugin {
                 try {
                     StorageProvider.getInstance().createDirectories(pdfFile.getParent());
                     try (OutputStream fos = Files.newOutputStream(pdfFile)) {
-                        PdfCreation.writePdfFromImages(images, PdfCreation.REDUCED_GRAYSCALE, fos);
+                        PDFGenerator.writePdfFromImages(images, PdfSources.forImageFolder(imageFolder), PDF_OPTIONS, fos);
                     }
                 } catch (IOException | URISyntaxException | ContentLibException e) {
                     // kein unvollstaendiges PDF liegen lassen, es wuerde sonst beim naechsten Mal wiederverwendet

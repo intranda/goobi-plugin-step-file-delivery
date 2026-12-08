@@ -7,7 +7,6 @@ import java.io.OutputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 
@@ -25,7 +24,6 @@ import org.goobi.production.enums.StepReturnValue;
 import org.goobi.production.plugin.interfaces.IPlugin;
 import org.goobi.production.plugin.interfaces.IStepPlugin;
 
-import de.intranda.goobi.plugins.utils.PdfCreation;
 import de.schlichtherle.io.DefaultArchiveDetector;
 import de.sub.goobi.config.ConfigPlugins;
 import de.sub.goobi.config.ConfigurationHelper;
@@ -36,6 +34,9 @@ import de.sub.goobi.helper.VariableReplacer;
 import de.sub.goobi.helper.exceptions.DAOException;
 import de.sub.goobi.helper.exceptions.SwapException;
 import de.sub.goobi.metadaten.MetadatenVerifizierung;
+import de.sub.goobi.media.pdf.PDFGenerator;
+import de.sub.goobi.media.pdf.PdfOptions;
+import de.sub.goobi.media.pdf.PdfSources;
 import de.sub.goobi.persistence.managers.ProcessManager;
 import de.unigoettingen.sub.commons.contentlib.exceptions.ContentLibException;
 import lombok.extern.log4j.Log4j2;
@@ -112,7 +113,8 @@ public class FileDeliveryWithMetsPlugin implements IStepPlugin, IPlugin {
 
             // - PDF aus der METS-Datei des Vorgangs erzeugen, mit den Bildern des konfigurierten Ordners
             try (OutputStream fos = new FileOutputStream(deliveryFile)) {
-                PdfCreation.writePdfFromMets(Path.of(process.getMetadataFilePath()), imageFolder, Collections.emptyMap(), fos);
+                PDFGenerator.writePdfFromMets(Path.of(process.getMetadataFilePath()).toUri(), PdfSources.forImageFolder(imageFolder), PdfOptions.DEFAULT,
+                        fos);
             } catch (DocStructHasNoTypeException | SwapException | IOException | URISyntaxException | ContentLibException e) {
                 createMessages(Helper.getTranslation("PluginErrorInvalidMetadata"), e);
                 return false;
